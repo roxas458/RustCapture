@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: rustcapture-windows-${{ github.ref }}
+  group: rustcapture-windows-\${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -34,12 +34,117 @@ jobs:
       - name: Build release executable
         run: cargo build --release
 
-      - name: Upload Windows x64 build
+      - name: Download and verify LGPL FFmpeg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archiveName = "ffmpeg-n9.1-latest-win64-lgpl-9.1.zip"
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/latest"
+          $archiveAsset = $release.assets | Where-Object { $_.name -eq $archiveName } | Select-Object -First 1
+          $checksumAsset = $release.assets | Where-Object { $_.name -eq "checksums.sha256" } | Select-Object -First 1
+          if (-not $archiveAsset -or -not $checksumAsset) {
+            throw "The latest FFmpeg 9.1 LGPL x64 archive or its checksum was not published."
+          }
+
+          $archivePath = Join-Path $env:RUNNER_TEMP $archiveName
+          $checksumPath = Join-Path $env:RUNNER_TEMP "ffmpeg-checksums.sha256"
+          $extractPath = Join-Path $env:RUNNER_TEMP "ffmpeg-extract"
+          $distRoot = Join-Path $env:GITHUB_WORKSPACE "dist\RustCapture"
+          New-Item -ItemType Directory -Force -Path $extractPath, (Join-Path $distRoot "ffmpeg"), (Join-Path $distRoot "licenses") | Out-Null
+
+          Invoke-WebRequest -Uri $archiveAsset.browser_download_url -OutFile $archivePath
+          Invoke-WebRequest -Uri $checksumAsset.browser_download_url -OutFile $checksumPath
+
+          $checksumLine = Get-Content $checksumPath | Where-Object { $_ -match [regex]::Escape($archiveName) } | Select-Object -First 1
+          if (-not $checksumLine) {
+            throw "FFmpeg checksum file does not contain $archiveName."
+          }
+          $expectedHash = ($checksumLine.Trim() -split "\s+")[0].ToLowerInvariant()
+          $actualHash = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "FFmpeg archive SHA-256 mismatch. Expected $expectedHash but received $actualHash."
+          }
+
+          Expand-Archive -Path $archivePath -DestinationPath $extractPath -Force
+          $ffmpegCandidate = Get-ChildItem -Path $extractPath -Filter "ffmpeg.exe" -File -Recurse |
+            Where-Object { $_.Directory.Name -eq "bin" } |
+            Select-Object -First 1
+          if (-not $ffmpegCandidate) {
+            throw "The FFmpeg archive does not contain bin\ffmpeg.exe."
+          }
+
+          $ffmpegExe = $ffmpegCandidate.FullName
+          $versionOutput = @(& $ffmpegExe -version 2>&1)
+          if ($LASTEXITCODE -ne 0) {
+            throw "The downloaded FFmpeg executable could not run."
+          }
+          $versionLine = $versionOutput | Select-Object -First 1
+          $buildConfig = (& $ffmpegExe -hide_banner -buildconf 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not inspect FFmpeg build configuration."
+          }
+          if ($buildConfig -match "--enable-gpl" -or $buildConfig -match "--enable-nonfree") {
+            throw "The selected FFmpeg build unexpectedly enables GPL or nonfree components."
+          }
+
+          $devices = (& $ffmpegExe -hide_banner -devices 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $devices -notmatch "gdigrab") {
+            throw "The FFmpeg build is missing the Windows gdigrab input device."
+          }
+          $encoderListing = (& $ffmpegExe -hide_banner -encoders 2>&1 | Out-String)
+          $supported = @("h264_mf", "h264_nvenc", "h264_amf", "h264_qsv")
+          $foundEncoders = @($supported | Where-Object {
+            $encoderName = [regex]::Escape($_)
+            $encoderListing -match "(?m)^\s*V\S*\s+$encoderName\b"
+          })
+          if ($foundEncoders.Count -eq 0) {
+            throw "The FFmpeg build contains none of the supported H.264 encoders."
+          }
+
+          Copy-Item -LiteralPath $ffmpegExe -Destination (Join-Path $distRoot "ffmpeg\ffmpeg.exe") -Force
+          $versionText = $versionLine.ToString()
+          $sourceMatch = [regex]::Match($versionText, "g([0-9a-f]{7,40})")
+          $sourceUrl = "https://github.com/FFmpeg/FFmpeg/tree/n9.1"
+          if ($sourceMatch.Success) {
+            $sourceUrl = "https://github.com/FFmpeg/FFmpeg/commit/$($sourceMatch.Groups[1].Value)"
+          }
+          @(
+            "RustCapture bundled FFmpeg build information"
+            "FFmpeg version: $versionText"
+            "Variant: Windows x64, static LGPL 9.1"
+            "Upstream release: $($release.html_url)"
+            "Archive: $archiveName"
+            "Archive SHA-256: $actualHash"
+            "FFmpeg source: $sourceUrl"
+            "FFmpeg build scripts: https://github.com/FFmpeg-Builds/FFmpeg-Builds"
+            "License: LGPL 2.1 or later. See licenses\FFmpeg-LGPL-2.1.txt."
+            ""
+            "Supported H.264 encoders found in this binary:"
+            ($foundEncoders -join ", ")
+            ""
+            "FFmpeg configuration:"
+            $buildConfig
+          ) | Set-Content -Path (Join-Path $distRoot "FFmpeg-BUILD-INFO.txt") -Encoding utf8
+          "$actualHash  $archiveName" | Set-Content -Path (Join-Path $distRoot "FFmpeg-ARCHIVE-SHA256.txt") -Encoding ascii
+
+      - name: Assemble portable distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $distRoot = Join-Path $env:GITHUB_WORKSPACE "dist\RustCapture"
+          Copy-Item "target/release/rustcapture.exe" (Join-Path $distRoot "rustcapture.exe")
+          Copy-Item "LICENSE" (Join-Path $distRoot "LICENSE")
+          Copy-Item "licenses/Captura.txt" (Join-Path $distRoot "licenses/Captura.txt")
+          Copy-Item "third_party/licenses/FFmpeg-LGPL-2.1.txt" (Join-Path $distRoot "licenses/FFmpeg-LGPL-2.1.txt")
+          Copy-Item "third_party/FFmpeg-NOTICE.txt" (Join-Path $distRoot "licenses/FFmpeg-NOTICE.txt")
+          Copy-Item "README.md" (Join-Path $distRoot "README.md")
+
+          $bundle = Join-Path $env:GITHUB_WORKSPACE "dist\RustCapture-0.1.0-Windows-x64-portable.zip"
+          Compress-Archive -Path (Join-Path $distRoot "*") -DestinationPath $bundle -CompressionLevel Optimal -Force
+
+      - name: Upload Windows x64 portable build
         uses: actions/upload-artifact@v7
         with:
-          name: RustCapture-Windows-x64
+          name: RustCapture-0.1.0-Windows-x64-portable
           if-no-files-found: error
-          path: |
-            target/release/rustcapture.exe
-            LICENSE
-            licenses/Captura.txt
+          path: dist/RustCapture-0.1.0-Windows-x64-portable.zip

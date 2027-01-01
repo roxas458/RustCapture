@@ -2,50 +2,59 @@
 
 RustCapture is a free, open-source Windows screen and game recorder written in Rust. The project is in active **0.1.0** development.
 
-## Current 0.1.0 capabilities
+## 0.1.0 capabilities
 
 - Native Windows Graphics Capture (WGC) for monitor and window targets.
 - DXGI Desktop Duplication for monitor capture.
 - GDI desktop capture as a compatibility fallback.
 - Direct3D 11-backed capture through the Windows capture backend.
-- Frame pacing with a latest-frame buffer, so slow encoding does not create an unbounded frame queue.
-- MP4 and MKV output through FFmpeg.
-- H.264 encoder detection for libx264, NVIDIA NVENC, AMD AMF and Intel Quick Sync.
+- BGRA frame pipeline with latest-frame buffering.
+- MP4 and MKV output.
+- H.264 encoder discovery: Media Foundation, NVIDIA NVENC, AMD AMF, Intel Quick Sync and libx264 when the selected FFmpeg build provides it.
 - Configurable capture rate from 1 to 144 FPS.
-- Windows x64 release build through GitHub Actions.
+- Portable Windows x64 distribution with FFmpeg included.
 
-The WGC and DXGI paths use BGRA frames and stream them to FFmpeg through a bounded, single-latest-frame pipeline. DXGI access is recreated after a display access-loss event. If the resolution changes during a recording, the current recording is stopped with an explicit message rather than silently mixing frame sizes.
+## Portable Windows build
 
-## Requirements
+The portable ZIP contains:
+- rustcapture.exe
+- ffmpeg/ffmpeg.exe
+- FFmpeg LGPL license and build information
+- Captura MIT attribution notice
 
-- Windows 10 version 1809 or later for Windows Graphics Capture; Windows 11 is recommended.
-- FFmpeg available as ffmpeg.exe on PATH.
-- An FFmpeg build containing the encoder you select. Hardware encoders also require compatible GPU hardware and drivers.
+Extract the ZIP and run rustcapture.exe. FFmpeg is discovered automatically from the adjacent `ffmpeg` folder. No separate FFmpeg installation or PATH configuration is required.
 
-The application checks the installed FFmpeg encoder list. This confirms that an encoder is present in the FFmpeg build; it does not guarantee that the hardware driver will initialize successfully.
+The bundled FFmpeg is a separate executable process, not statically linked into RustCapture. The portable package uses the FFmpeg 9.1 Windows x64 LGPL static build. Build version, archive SHA-256, FFmpeg source reference and configure flags are recorded in `FFmpeg-BUILD-INFO.txt`.
 
-## Run from source
+## Development
+
+For `cargo run` development builds, the application searches for:
+1. `ffmpeg/ffmpeg.exe` beside the running executable.
+2. `ffmpeg.exe` beside the running executable.
+3. FFmpeg on PATH.
+
+You can override the executable with the `RUSTCAPTURE_FFMPEG` environment variable.
 
 ~~~powershell
 cargo run --release
 ~~~
-
-Choose the capture API, target, FPS, encoder and a new output filename, then start recording. Existing output files are not overwritten.
 
 ## Capture backend notes
 
 | Backend | Targets | Notes |
 | --- | --- | --- |
 | Windows Graphics Capture | Monitors and windows | Preferred native capture API on supported Windows versions. |
-| DXGI Desktop Duplication | Monitors | Direct monitor duplication; session is recreated after access loss. |
+| DXGI Desktop Duplication | Monitors | Direct monitor duplication; access-loss events are recreated. |
 | GDI fallback | Full desktop | Compatibility path, not the preferred high-performance backend. |
 
-The initial native pipeline performs a CPU-readable BGRA staging/readback before sending frames to FFmpeg. It is not a zero-copy GPU encoder pipeline yet. Audio capture, microphone mixing, replay buffer, screenshots, region selection, hotkeys and installer packaging remain planned work.
+The native pipeline currently performs a CPU-readable BGRA staging/readback before passing frames to FFmpeg. It is not yet a zero-copy GPU encoder pipeline. Audio capture, microphone mixing, replay buffer, screenshots, region selection, hotkeys and installer packaging remain planned work.
 
-## Captura attribution
+## Third-party software
 
-The project was inspired by the architecture and feature set of [Captura](https://github.com/MathewSachin/Captura). Its MIT license notice is retained in [licenses/Captura.txt](licenses/Captura.txt). RustCapture does not copy OBS Studio GPL source code.
+RustCapture was inspired by [Captura](https://github.com/MathewSachin/Captura), whose MIT notice is retained in `licenses/Captura.txt`.
+
+The portable Windows package includes the separately executed FFmpeg program. FFmpeg is licensed under LGPL 2.1 or later for this selected build. See `licenses/FFmpeg-LGPL-2.1.txt` and `licenses/FFmpeg-NOTICE.txt`. The precise build configuration and source reference are included in `FFmpeg-BUILD-INFO.txt`. RustCapture does not include OBS Studio GPL source code.
 
 ## License
 
-RustCapture is distributed under the MIT License. See [LICENSE](LICENSE).
+RustCapture is distributed under the MIT License. See `LICENSE`.

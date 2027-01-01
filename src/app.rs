@@ -30,12 +30,18 @@ impl App {
     pub fn new() -> Self {
         let (encoders, encoder_status) = match available_video_encoders() {
             Ok(encoders) => (encoders, "FFmpeg and supported encoders detected".to_string()),
-            Err(error) => (vec!["libx264".into()], format!("FFmpeg check: {error}")),
+            Err(error) => (Vec::new(), format!("FFmpeg check: {error}")),
         };
         let mut app = Self {
             fps: 60,
             output: "recording.mkv".into(),
-            encoder: encoders.first().cloned().unwrap_or_else(|| "libx264".into()),
+            encoder: encoders
+                .iter()
+                .find(|encoder| encoder.as_str() == "h264_mf")
+                .or_else(|| encoders.iter().find(|encoder| encoder.as_str() == "libx264"))
+                .or_else(|| encoders.first())
+                .cloned()
+                .unwrap_or_default(),
             encoders,
             backend: CaptureBackend::WindowsGraphicsCapture,
             target_is_window: false,
@@ -224,7 +230,11 @@ impl eframe::App for App {
                     ui.label("Video encoder");
                     ui.add_enabled_ui(!recording, |ui| {
                         egui::ComboBox::from_id_salt("video_encoder")
-                            .selected_text(&self.encoder)
+                            .selected_text(if self.encoder.is_empty() {
+                                "No compatible H.264 encoder"
+                            } else {
+                                &self.encoder
+                            })
                             .show_ui(ui, |ui| {
                                 for encoder in &self.encoders {
                                     ui.selectable_value(&mut self.encoder, encoder.clone(), encoder);
@@ -247,7 +257,9 @@ impl eframe::App for App {
                 }
 
                 if !recording {
-                    start_clicked = ui.button("Start recording").clicked();
+                    start_clicked = ui
+                        .add_enabled(!self.encoder.is_empty(), egui::Button::new("Start recording"))
+                        .clicked();
                 } else {
                     stop_clicked = ui.add_enabled(!self.stopping, egui::Button::new("Stop recording")).clicked();
                 }

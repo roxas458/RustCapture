@@ -1,15 +1,23 @@
 use std::{
     collections::VecDeque,
+    env,
     ffi::OsStr,
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{Arc, Mutex},
     thread::{self, JoinHandle},
 };
 
-const SUPPORTED_ENCODERS: [&str; 4] = ["libx264", "h264_nvenc", "h264_amf", "h264_qsv"];
+const SUPPORTED_ENCODERS: [&str; 5] = [
+    "h264_nvenc",
+    "h264_amf",
+    "h264_qsv",
+    "h264_mf",
+    "libx264",
+];
 const STDERR_TAIL_BYTES: usize = 16 * 1024;
+const FFMPEG_OVERRIDE_ENV: &str = "RUSTCAPTURE_FFMPEG";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InputMode {
@@ -17,7 +25,8 @@ enum InputMode {
     GdiDesktop,
 }
 
-/// FFmpeg process used by the capture workers. Stderr is drained on a reader thread.
+/// FFmpeg runs as a separate process. Portable releases keep ffmpeg.exe in a sibling
+/// "ffmpeg" directory; PATH fallback is retained for developer builds.
 pub struct Recorder {
     child: Child,
     input: Option<ChildStdin>,
@@ -82,7 +91,7 @@ impl Recorder {
             command.creation_flags(0x08000000);
         }
 
-        let mut child = command.spawn()?;
+        let mut child = command.spawn().map_err(ffmpeg_spawn_error)?;
         let input = child.stdin.take();
         let stderr = child.stderr.take().ok_or_else(|| {
             io::Error::new(io::ErrorKind::Other, "FFmpeg stderr pipe was not created")
@@ -187,8 +196,50 @@ impl Drop for Recorder {
     }
 }
 
+fn bundled_ffmpeg_path(executable_directory: &Path) -> PathBuf {
+    executable_directory.join("ffmpeg").join("ffmpeg.exe")
+}
+
+fn resolve_ffmpeg_executable() -> PathBuf {
+    if let Some(override_path) = env::var_os(FFMPEG_OVERRIDE_ENV) {
+        return PathBuf::from(override_path);
+    }
+
+    if let Ok(current_exe) = env::current_exe() {
+        if let Some(executable_directory) = current_exe.parent() {
+            let bundled = bundled_ffmpeg_path(executable_directory);
+            if bundled.is_file() {
+                return bundled;
+            }
+
+            let sibling = executable_directory.join("ffmpeg.exe");
+            if sibling.is_file() {
+                return sibling;
+            }
+        }
+    }
+
+    // Developer fallback. Portable releases resolve to their private FFmpeg first.
+    if cfg!(windows) {
+        PathBuf::from("ffmpeg.exe")
+    } else {
+        PathBuf::from("ffmpeg")
+    }
+}
+
+fn ffmpeg_spawn_error(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::NotFound {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "FFmpeg was not found. The portable release must keep ffmpeg/ffmpeg.exe beside rustcapture.exe. For development, install FFmpeg on PATH or set RUSTCAPTURE_FFMPEG to its executable path.",
+        )
+    } else {
+        error
+    }
+}
+
 fn ffmpeg_base() -> Command {
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(resolve_ffmpeg_executable());
     command.args(["-hide_banner", "-loglevel", "warning", "-nostats", "-n"]);
     command
 }
@@ -220,12 +271,13 @@ fn validate_output(path: &Path, fps: u32, encoder: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Lists only supported encoders reported by the installed FFmpeg build.
-/// Presence does not guarantee that the current GPU driver can initialize one.
+/// Lists supported encoders reported by the FFmpeg executable selected for this app.
+/// Presence does not guarantee that the current GPU driver can initialize a hardware encoder.
 pub fn available_video_encoders() -> io::Result<Vec<String>> {
-    let output = Command::new("ffmpeg")
+    let output = Command::new(resolve_ffmpeg_executable())
         .args(["-hide_banner", "-encoders"])
-        .output()?;
+        .output()
+        .map_err(ffmpeg_spawn_error)?;
     if !output.status.success() {
         return Err(io::Error::new(
             io::ErrorKind::Other,
@@ -243,7 +295,7 @@ pub fn available_video_encoders() -> io::Result<Vec<String>> {
     if available.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "No supported H.264 encoder was found in the installed FFmpeg build",
+            "The bundled FFmpeg build does not expose a supported H.264 encoder",
         ));
     }
     Ok(available)
@@ -270,10 +322,25 @@ mod tests {
             " V..... h264_nvenc NVIDIA NVENC H.264 encoder\n",
             " V..... vendor_codec description mentions h264_amf but is not AMF\n",
             " V..... h264_qsv Intel Quick Sync Video\n",
+            " V..... h264_mf Media Foundation H.264 encoder\n",
         );
         assert_eq!(
             parse_supported_encoders(listing),
-            vec!["libx264".to_string(), "h264_nvenc".to_string(), "h264_qsv".to_string()]
+            vec![
+                "h264_nvenc".to_string(),
+                "h264_qsv".to_string(),
+                "h264_mf".to_string(),
+                "libx264".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn bundled_executable_is_resolved_relative_to_the_application() {
+        let app_dir = Path::new("C:/Apps/RustCapture");
+        assert_eq!(
+            bundled_ffmpeg_path(app_dir),
+            app_dir.join("ffmpeg").join("ffmpeg.exe")
         );
     }
 
