@@ -83,7 +83,7 @@ fn save_preferences(language: Language, dark: bool, fps: u32, quality: u8, outpu
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let safe_output = output.replace(['\r', '\n'], " ");
+    let safe_output = output.replace('\r', " ").replace('\n', " ");
     let body = format!(
         "language={}\ntheme={}\nfps={}\nquality={}\noutput={}\n",
         language.code(),
