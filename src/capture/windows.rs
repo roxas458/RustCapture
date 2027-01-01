@@ -513,7 +513,7 @@ fn run_dxgi(
                 }
                 // DXGI may initially return metadata-only frames whose texture contents
                 // are undefined. Never map or encode these empty presents.
-                if frame.frame_info().LastPresentTime != 0 {
+                if unsafe { frame.frame_info().LastPresentTime.QuadPart != 0 } {
                     let buffer = frame.buffer().map_err(|error| error.to_string())?;
                     let pixels = buffer.as_nopadding_buffer(&mut scratch);
                     if pixels.len() != latest.len() {

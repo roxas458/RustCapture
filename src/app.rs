@@ -433,7 +433,8 @@ impl eframe::App for App {
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
                                 for backend in CaptureBackend::ALL {
-                                    ui.selectable_value(&mut self.backend, backend, self.backend_label(backend));
+                                    let label = self.backend_label(backend);
+                                    ui.selectable_value(&mut self.backend, backend, label);
                                 }
                             });
                     });
