@@ -262,7 +262,6 @@ fn parse_supported_encoders(listing: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn detects_encoder_name_without_matching_description_text() {
@@ -298,8 +297,15 @@ mod tests {
 
     #[test]
     fn rejects_existing_output() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let path = std::env::temp_dir().join(format!(
+            "rustcapture-existing-{}.mp4",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"existing output").unwrap();
+
         let error = validate_output(&path, 60, "libx264").unwrap_err();
+
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
     }
 }
