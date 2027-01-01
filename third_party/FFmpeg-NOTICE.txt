@@ -1,0 +1,15 @@
+RustCapture portable Windows distribution includes FFmpeg as a separate executable process.
+
+Upstream project: https://ffmpeg.org/
+Upstream source: https://github.com/FFmpeg/FFmpeg/tree/n9.1
+Windows build provider: https://github.com/FFmpeg-Builds/FFmpeg-Builds
+Selected build: FFmpeg 9.1, Windows x64, static LGPL variant.
+
+The FFmpeg-Builds LGPL recipe enables --enable-version3 and uses FFmpeg's COPYING.LGPLv3 license text. The CI pipeline verifies the downloaded archive SHA-256, checks that --enable-version3 is present, rejects --enable-gpl and --enable-nonfree, and verifies gdigrab plus a supported H.264 encoder before packaging.
+
+The portable package includes:
+- FFmpeg-LGPL-3.0.txt: LGPLv3 license text from the FFmpeg 9.1 source tree.
+- FFmpeg-BUILD-LICENSE.txt: the LICENSE.txt copied from the upstream FFmpeg binary package.
+- FFmpeg-BUILD-INFO.txt: executable version, source revision reference, archive checksum and configure options.
+
+FFmpeg is not linked into the RustCapture executable. It runs as a separate child process. FFmpeg trademark and copyright belong to their respective owners. RustCapture is not endorsed by or affiliated with the FFmpeg project.
