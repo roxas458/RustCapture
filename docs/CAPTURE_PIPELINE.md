@@ -1,44 +1,54 @@
-# Capture pipeline — 0.1.0
+# Capture pipeline — 0.1.1
 
-## Architecture
+## WGC + MP4 — native Direct3D encoding
 
 ~~~text
-egui application
-    |
-    +-- Windows Graphics Capture
-    |      +-- D3D11-backed capture session
-    |      +-- monitor or window target
-    |
-    +-- DXGI Desktop Duplication
-    |      +-- monitor output
-    |      +-- access-loss recovery
-    |
-    +-- GDI compatibility fallback
-           +-- full desktop capture
+Windows Graphics Capture
+    -> Direct3D 11 frame surface
+    -> VideoEncoder::send_frame(frame)
+    -> Media Foundation H.264
+    -> MP4 container
+~~~
 
-WGC / DXGI
-    -> BGRA staging buffer
-    -> latest-frame slot (one frame; newer frames replace older ones)
-    -> fixed-FPS output scheduler
-    -> FFmpeg stdin (rawvideo)
-    -> H.264 encoder
+The native path passes each capture frame surface directly to the Windows Media Foundation encoder. It does not map every frame to a CPU-readable staging buffer. The encoder receives the capture frame's own timestamp rather than inventing a fixed schedule at the outer capture loop.
+
+Windows Graphics Capture only delivers frames according to compositor/capture updates. A minimum update interval is an OS-side throttle, not a promise of constant FPS. The recorded file therefore follows source timestamps instead of repeating the last CPU snapshot on every timer tick.
+
+## DXGI / FFmpeg fallback
+
+~~~text
+DXGI Desktop Duplication
+    -> reject frames with LastPresentTime == 0
+    -> BGRA staging/readback
+    -> FFmpeg stdin
+    -> H.264 encoder with capture-size-aware bitrate
     -> MP4 / MKV
 ~~~
 
-## Resource and timing rules
+DXGI may return metadata-only frames, especially at session start. These frames have an undefined image texture and are skipped before calling `frame.buffer()`.
 
-- Capture runs off the egui UI thread.
-- WGC stores only the latest captured frame; it does not enqueue every frame.
-- DXGI waits for new output frames with a bounded timeout and repeats the last frame at the configured output cadence.
-- Both native paths send BGRA frames with an exact width × height × 4 byte count.
-- Output is padded to even dimensions before H.264 4:2:0 encoding.
-- FFmpeg stderr is drained on a dedicated reader thread and the last diagnostics are retained for error reporting.
-- Stop requests run on the capture worker; FFmpeg stdin is closed (or sent q for GDI) before the process is joined.
-- A DXGI access-loss event recreates the duplication interface. A resolution change ends the current session because an FFmpeg raw-video input cannot change dimensions mid-stream.
+The FFmpeg fallback uses encoder-specific quality controls:
+- x264: veryfast + zerolatency + CRF
+- NVENC: P5, VBR/CQ, spatial and temporal AQ
+- AMF: quality mode, CQP
+- Quick Sync: medium preset, global quality, look-ahead disabled
+
+The target bitrate is estimated from width × height × FPS and the quality setting; it is bounded so that high-resolution captures do not use the low default bitrate that was visible in the supplied test recording.
+
+## Threading and resource rules
+
+- Capture and encoding work remain off the egui UI thread.
+- WGC MP4 surfaces are queued into the Media Foundation encoder without CPU pixel readback.
+- The WGC handler finalizes the encoder when the capture worker closes.
+- FFmpeg stderr is drained on a dedicated reader thread.
+- DXGI uses bounded acquire timeouts and recreates after access loss.
+- DXGI only reads the texture after a real desktop present.
+- The FFmpeg BGRA pipe validates the exact width × height × 4 input size.
+- Stop closes/finalizes the selected encoder before the worker reports completion.
 
 ## Known limitations
 
-- Frame readback is CPU-readable staging, not zero-copy GPU texture sharing with NVENC/AMF/QSV.
-- WGC and DXGI monitor/window access must be verified on real Windows hardware; CI validates compilation and unit tests only.
-- Hardware-encoder enumeration is based on the installed FFmpeg build. Actual initialization still depends on the active driver/device.
-- Audio, replay buffer, hotkeys, screenshots, custom regions and packaged installer are not part of this milestone.
+- WGC's native Media Foundation route is MP4-only for this release.
+- DXGI/GDI still use CPU-readable BGRA staging and FFmpeg.
+- Real-hardware performance, encoder support and frame pacing must be verified on each Windows/GPU/driver combination.
+- System audio, microphone mixing, replay buffer, hotkeys, custom regions and installer packaging remain separate work.

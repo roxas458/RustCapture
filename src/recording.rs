@@ -209,7 +209,7 @@ impl Drop for Recorder {
     }
 }
 
-fn estimate_bitrate(width: u32, height: u32, fps: u32, quality: u8) -> u32 {
+pub fn estimate_bitrate(width: u32, height: u32, fps: u32, quality: u8) -> u32 {
     let quality = quality.clamp(14, 28) as u64;
     let pixels_per_second = width as u64 * height as u64 * fps as u64;
     (pixels_per_second.saturating_mul(22) / (10 * quality)).clamp(6_000_000, 80_000_000) as u32
