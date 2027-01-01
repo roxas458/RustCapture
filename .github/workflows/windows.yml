@@ -147,12 +147,12 @@ jobs:
           Copy-Item "third_party/FFmpeg-NOTICE.txt" (Join-Path $distRoot "licenses/FFmpeg-NOTICE.txt")
           Copy-Item "README.md" (Join-Path $distRoot "README.md")
 
-          $bundle = Join-Path $env:GITHUB_WORKSPACE "dist\RustCapture-0.1.0-Windows-x64-portable.zip"
+          $bundle = Join-Path $env:GITHUB_WORKSPACE "dist\RustCapture-0.1.1-Windows-x64-portable.zip"
           Compress-Archive -Path (Join-Path $distRoot "*") -DestinationPath $bundle -CompressionLevel Optimal -Force
 
       - name: Upload Windows x64 portable build
         uses: actions/upload-artifact@v7
         with:
-          name: RustCapture-0.1.0-Windows-x64-portable
+          name: RustCapture-0.1.1-Windows-x64-portable
           if-no-files-found: error
-          path: dist/RustCapture-0.1.0-Windows-x64-portable.zip
+          path: dist/RustCapture-0.1.1-Windows-x64-portable.zip
