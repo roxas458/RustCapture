@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: rustcapture-windows-\${{ github.ref }}
+  group: rustcapture-windows-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
