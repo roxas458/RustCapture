@@ -2,6 +2,7 @@ use std::{
     collections::VecDeque,
     env,
     ffi::OsStr,
+    fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
@@ -314,6 +315,108 @@ fn resolve_ffmpeg_executable() -> PathBuf {
     }
 }
 
+/// Repackages a Media Foundation MP4 without re-encoding, validates that at
+/// least one video frame decodes, and atomically replaces the original file.
+/// This normalizes the MP4 sample entry/index for broad player compatibility.
+pub fn finalize_mp4(path: &Path) -> io::Result<()> {
+    if !path.is_file() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "The MP4 recording file was not created"));
+    }
+    let metadata = fs::metadata(path)?;
+    if metadata.len() < 1024 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "The MP4 recording is unexpectedly small"));
+    }
+
+    let parent = path.parent().filter(|value| !value.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let token = format!("{}-{nonce}", std::process::id());
+    let temporary = parent.join(format!(".{file_name}.{token}.tmp.mp4"));
+    let backup = parent.join(format!(".{file_name}.{token}.backup"));
+
+    let mut remux = Command::new(resolve_ffmpeg_executable());
+    remux.args([
+        "-hide_banner", "-loglevel", "error", "-nostats", "-y",
+        "-i",
+    ]);
+    remux.arg(path).args([
+        "-map", "0:v:0",
+        "-an",
+        "-c:v", "copy",
+        "-movflags", "+faststart",
+    ]);
+    remux.arg(&temporary);
+    hide_console(&mut remux);
+
+    let remux_output = remux.output().map_err(ffmpeg_spawn_error)?;
+    if !remux_output.status.success() {
+        let _ = fs::remove_file(&temporary);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "FFmpeg could not normalize the MP4 container: {}",
+                String::from_utf8_lossy(&remux_output.stderr).trim()
+            ),
+        ));
+    }
+
+    if !temporary.is_file() || fs::metadata(&temporary)?.len() < 1024 {
+        let _ = fs::remove_file(&temporary);
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "MP4 normalization produced an empty file"));
+    }
+
+    let mut verify = Command::new(resolve_ffmpeg_executable());
+    verify.args([
+        "-hide_banner", "-loglevel", "error", "-xerror",
+        "-i",
+    ]);
+    verify.arg(&temporary).args(["-map", "0:v:0", "-f", "framemd5", "-"]);
+    hide_console(&mut verify);
+
+    let verify_output = verify.output().map_err(ffmpeg_spawn_error)?;
+    if !verify_output.status.success() {
+        let _ = fs::remove_file(&temporary);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "The saved MP4 failed its video decode check: {}",
+                String::from_utf8_lossy(&verify_output.stderr).trim()
+            ),
+        ));
+    }
+    let has_decoded_frame = String::from_utf8_lossy(&verify_output.stdout)
+        .lines()
+        .any(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
+    if !has_decoded_frame {
+        let _ = fs::remove_file(&temporary);
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "The MP4 contains no decodable video frames"));
+    }
+
+    if let Err(error) = fs::rename(path, &backup) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::rename(&backup, path);
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    let _ = fs::remove_file(&backup);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(0x08000000);
+}
+
+#[cfg(not(windows))]
+fn hide_console(_command: &mut Command) {}
+
 fn ffmpeg_spawn_error(error: io::Error) -> io::Error {
     if error.kind() == io::ErrorKind::NotFound {
         io::Error::new(
@@ -442,6 +545,43 @@ mod tests {
         let four_k = estimate_bitrate(3840, 2160, 60, 18);
         assert!(four_k > full_hd);
         assert!((8_000_000..=24_000_000).contains(&full_hd));
+    }
+
+    #[test]
+    fn mp4_finalization_remuxes_and_validates_when_ffmpeg_is_available() {
+        let ffmpeg = resolve_ffmpeg_executable();
+        let available = Command::new(&ffmpeg).arg("-version").output();
+        let Ok(available) = available else {
+            return;
+        };
+        if !available.status.success() {
+            return;
+        }
+
+        let path = std::env::temp_dir().join(format!(
+            "rustcapture-finalize-{}.mp4",
+            std::process::id()
+        ));
+        let generated = Command::new(&ffmpeg)
+            .args([
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=15",
+                "-t", "1", "-c:v", "mpeg4", "-pix_fmt", "yuv420p",
+            ])
+            .arg(&path)
+            .output()
+            .expect("FFmpeg should generate a synthetic MP4");
+        assert!(
+            generated.status.success(),
+            "Synthetic MP4 generation failed: {}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+
+        finalize_mp4(&path).expect("The synthetic MP4 should be normalized and validated");
+        assert!(path.is_file());
+        assert!(std::fs::metadata(&path).unwrap().len() > 1024);
+
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

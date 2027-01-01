@@ -1,0 +1,50 @@
+name: Publish RustCapture release
+
+on:
+  workflow_run:
+    workflows:
+      - Windows x64
+    types:
+      - completed
+    branches:
+      - release/v0.1.2
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    name: Publish verified Windows portable release
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the verified Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: RustCapture-0.1.2-Windows-x64-portable
+          path: release-assets
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.2
+          target_commitish: main
+          name: RustCapture 0.1.2
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            ## RustCapture 0.1.2
+
+            - MP4 output is losslessly remuxed for compatibility (avc1, fast-start metadata).
+            - Every native MP4 is decoded and validated before the UI reports success.
+            - Windows system-font fallback fixes missing Cyrillic glyphs.
+            - Symbol-only controls are replaced to prevent missing-glyph squares.
+            - Updated interface colors, spacing and visual hierarchy.
+
+            Portable Windows x64 build includes FFmpeg and its license notices.
+          files: release-assets/RustCapture-0.1.2-Windows-x64-portable.zip

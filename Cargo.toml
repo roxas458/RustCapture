@@ -1,6 +1,6 @@
 [package]
 name = "rustcapture"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "MIT"
 description = "Open-source Windows screen and game recorder written in Rust"
