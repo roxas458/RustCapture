@@ -131,9 +131,9 @@ fn draw_status_indicator(ui: &mut egui::Ui, color: egui::Color32) {
 
 fn apply_theme(ctx: &egui::Context, dark: bool) {
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(14.0, 12.0);
-    style.spacing.button_padding = egui::vec2(16.0, 11.0);
-    style.spacing.interact_size = egui::vec2(42.0, 42.0);
+    style.spacing.item_spacing = egui::vec2(12.0, 10.0);
+    style.spacing.button_padding = egui::vec2(15.0, 10.0);
+    style.spacing.interact_size = egui::vec2(38.0, 38.0);
     style.spacing.indent = 22.0;
 
     let mut visuals = if dark {

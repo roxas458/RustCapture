@@ -1,12 +1,15 @@
 [package]
 name = "rustcapture"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 license = "MIT"
 description = "Open-source Windows screen and game recorder written in Rust"
 
 [dependencies]
 eframe = "0.31"
+
+[build-dependencies]
+winresource = "0.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-capture = "2.1.0"

@@ -346,6 +346,8 @@ pub fn finalize_mp4(path: &Path) -> io::Result<()> {
         "-map", "0:v:0",
         "-an",
         "-c:v", "copy",
+        "-tag:v", "avc1",
+        "-brand", "mp42",
         "-movflags", "+faststart",
     ]);
     remux.arg(&temporary);

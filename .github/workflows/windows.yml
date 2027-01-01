@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - release/v0.1.2
   pull_request:
   workflow_dispatch:
 
@@ -150,13 +149,27 @@ jobs:
           Copy-Item "third_party/licenses/FFmpeg-LGPL-3.0.txt" (Join-Path $distRoot "licenses/FFmpeg-LGPL-3.0.txt")
           Copy-Item "third_party/FFmpeg-NOTICE.txt" (Join-Path $distRoot "licenses/FFmpeg-NOTICE.txt")
           Copy-Item "README.md" (Join-Path $distRoot "README.md")
-
-          $bundle = Join-Path $env:GITHUB_WORKSPACE "dist\RustCapture-0.1.2-Windows-x64-portable.zip"
+          $bundle = Join-Path $env:GITHUB_WORKSPACE "dist\RustCapture-0.1.3-Windows-x64-portable.zip"
           Compress-Archive -Path (Join-Path $distRoot "*") -DestinationPath $bundle -CompressionLevel Optimal -Force
 
-      - name: Upload Windows x64 portable build
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $iscc = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler was not installed." }
+          & $iscc "installer\RustCapture.iss" "/DAppVersion=0.1.3" "/DSourceDir=$env:GITHUB_WORKSPACE\dist\RustCapture" "/DOutputDir=$env:GITHUB_WORKSPACE\dist"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
+
+      - name: Upload Windows x64 distributions
         uses: actions/upload-artifact@v7
         with:
-          name: RustCapture-0.1.2-Windows-x64-portable
+          name: RustCapture-0.1.3-Windows-x64
           if-no-files-found: error
-          path: dist/RustCapture-0.1.2-Windows-x64-portable.zip
+          path: |
+            dist/RustCapture-0.1.3-Windows-x64-portable.zip
+            dist/RustCapture-Setup-0.1.3-Windows-x64.exe

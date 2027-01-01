@@ -2,7 +2,7 @@
 
 Free, open-source Windows screen and game recorder built with Rust.
 
-## 0.1.2 — MP4 compatibility, font support and interface polish
+## 0.1.3 — MP4 compatibility, font support and interface polish
 
 - Russian and English UI with Windows system font fallback (Segoe UI/Arial/Tahoma) for complete Cyrillic coverage.
 - Replaced symbol-only controls with text/vector UI indicators to avoid missing-glyph squares.
@@ -37,7 +37,7 @@ No separate FFmpeg installation or PATH configuration is required for portable u
 
 ## Video playback troubleshooting
 
-RustCapture 0.1.2 validates the video stream before reporting that an MP4 recording is complete. If Windows Media Player Legacy still shows "Server execution failed", try opening the same file in the current Windows Media Player app or another player such as VLC. That particular message can be raised by the Windows Media Player process itself; it does not by itself prove that the MP4 is damaged. The original recording is kept when RustCapture's MP4 validation fails.
+RustCapture 0.1.3 validates the video stream before reporting that an MP4 recording is complete. If Windows Media Player Legacy still shows "Server execution failed", try opening the same file in the current Windows Media Player app or another player such as VLC. That particular message can be raised by the Windows Media Player process itself; it does not by itself prove that the MP4 is damaged. The original recording is kept when RustCapture's MP4 validation fails.
 
 ## Requirements
 

@@ -7,7 +7,7 @@ on:
     types:
       - completed
     branches:
-      - release/v0.1.2
+      - main
 
 permissions:
   actions: read
@@ -15,36 +15,36 @@ permissions:
 
 jobs:
   publish:
-    name: Publish verified Windows portable release
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    name: Publish verified Windows distributions
+    if: \${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Download the verified Windows artifact
+      - name: Download verified Windows distributions
         uses: actions/download-artifact@v4
         with:
-          name: RustCapture-0.1.2-Windows-x64-portable
+          name: RustCapture-0.1.3-Windows-x64
           path: release-assets
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: \${{ github.event.workflow_run.id }}
+          github-token: \${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.2
+          tag_name: v0.1.3
           target_commitish: main
-          name: RustCapture 0.1.2
+          name: RustCapture 0.1.3
           draft: false
           prerelease: false
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
-            ## RustCapture 0.1.2
+            ## RustCapture 0.1.3
 
-            - MP4 output is losslessly remuxed for compatibility (avc1, fast-start metadata).
-            - Every native MP4 is decoded and validated before the UI reports success.
-            - Windows system-font fallback fixes missing Cyrillic glyphs.
-            - Symbol-only controls are replaced to prevent missing-glyph squares.
-            - Updated interface colors, spacing and visual hierarchy.
-
-            Portable Windows x64 build includes FFmpeg and its license notices.
-          files: release-assets/RustCapture-0.1.2-Windows-x64-portable.zip
+            - MP4 compatibility improvements for Windows players.
+            - Native application icon embedded in the Windows executable.
+            - Refined capture dashboard and control spacing.
+            - Windows setup installer with Start Menu and optional desktop shortcuts.
+            - Portable ZIP remains available and includes FFmpeg plus license notices.
+          files: |
+            release-assets/RustCapture-0.1.3-Windows-x64-portable.zip
+            release-assets/RustCapture-Setup-0.1.3-Windows-x64.exe

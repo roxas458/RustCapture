@@ -8,8 +8,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("RustCapture")
-            .with_inner_size([1180.0, 820.0])
-            .with_min_inner_size([900.0, 660.0]),
+            .with_inner_size([1120.0, 760.0])
+            .with_min_inner_size([840.0, 620.0]),
         ..Default::default()
     };
 
