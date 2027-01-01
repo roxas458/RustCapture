@@ -168,7 +168,7 @@ impl GraphicsCaptureApiHandler for WgcHandler {
         frame: &mut Frame,
         _capture_control: InternalCaptureControl,
     ) -> Result<(), Self::Error> {
-        let mut buffer = frame.buffer()?;
+        let buffer = frame.buffer()?;
         let pixels = buffer.as_nopadding_buffer(&mut self.scratch);
         let mut latest = self.latest_frame.lock().map_err(|_| {
             io::Error::new(io::ErrorKind::Other, "WGC latest-frame buffer lock was poisoned")
@@ -366,7 +366,7 @@ fn run_dxgi(
                 if frame.width() != width || frame.height() != height {
                     return Err("Monitor resolution changed. Restart the recording to apply the new size".into());
                 }
-                let mut buffer = frame.buffer().map_err(|error| error.to_string())?;
+                let buffer = frame.buffer().map_err(|error| error.to_string())?;
                 let pixels = buffer.as_nopadding_buffer(&mut scratch);
                 if pixels.len() != latest.len() {
                     return Err("DXGI returned a frame with an unexpected pixel buffer size".into());
