@@ -194,7 +194,7 @@ fn ffmpeg_base() -> Command {
 }
 
 fn add_container_options(command: &mut Command, path: &Path) {
-    if path.extension() == Some(OsStr::new("mp4")) {
+    if path.extension().and_then(OsStr::to_str).is_some_and(|ext| ext.eq_ignore_ascii_case("mp4")) {
         command.args(["-movflags", "+faststart"]);
     }
 }
@@ -238,11 +238,7 @@ pub fn available_video_encoders() -> io::Result<Vec<String>> {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let available = SUPPORTED_ENCODERS
-        .iter()
-        .filter(|encoder| listing.lines().any(|line| line.split_whitespace().last() == Some(**encoder)))
-        .map(|encoder| (*encoder).to_owned())
-        .collect::<Vec<_>>();
+    let available = parse_supported_encoders(&listing);
 
     if available.is_empty() {
         return Err(io::Error::new(
@@ -253,10 +249,34 @@ pub fn available_video_encoders() -> io::Result<Vec<String>> {
     Ok(available)
 }
 
+fn parse_supported_encoders(listing: &str) -> Vec<String> {
+    SUPPORTED_ENCODERS
+        .iter()
+        .filter(|encoder| {
+            listing.lines().any(|line| line.split_whitespace().nth(1) == Some(**encoder))
+        })
+        .map(|encoder| (*encoder).to_owned())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn detects_encoder_name_without_matching_description_text() {
+        let listing = concat!(
+            " V..... libx264 H.264 / AVC encoder\\n",
+            " V..... h264_nvenc NVIDIA NVENC H.264 encoder\\n",
+            " V..... vendor_codec description mentions h264_amf but is not AMF\\n",
+            " V..... h264_qsv Intel Quick Sync Video\\n",
+        );
+        assert_eq!(
+            parse_supported_encoders(listing),
+            vec!["libx264".to_string(), "h264_nvenc".to_string(), "h264_qsv".to_string()]
+        );
+    }
 
     #[test]
     fn rejects_invalid_fps() {
