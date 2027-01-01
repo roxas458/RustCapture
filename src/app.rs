@@ -9,6 +9,7 @@ use eframe::egui;
 use std::{
     fs,
     path::PathBuf,
+    sync::Arc,
     time::Duration,
 };
 
@@ -95,11 +96,45 @@ fn save_preferences(language: Language, dark: bool, fps: u32, quality: u8, outpu
     let _ = fs::write(path, body);
 }
 
+fn install_system_font(ctx: &egui::Context) {
+    let windows_dir = std::env::var_os("WINDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let fonts_dir = windows_dir.join("Fonts");
+    let candidates = ["segoeui.ttf", "arial.ttf", "tahoma.ttf", "calibri.ttf"];
+
+    let selected = candidates.iter().find_map(|file| {
+        fs::read(fonts_dir.join(file))
+            .ok()
+            .map(|bytes| ((*file).to_string(), bytes))
+    });
+
+    let Some((font_name, font_bytes)) = selected else {
+        return;
+    };
+
+    let mut definitions = egui::FontDefinitions::default();
+    definitions.font_data.insert(
+        font_name.clone(),
+        Arc::new(egui::FontData::from_owned(font_bytes)),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        definitions.families.entry(family).or_default().insert(0, font_name.clone());
+    }
+    ctx.set_fonts(definitions);
+}
+
+fn draw_status_indicator(ui: &mut egui::Ui, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 4.5, color);
+}
+
 fn apply_theme(ctx: &egui::Context, dark: bool) {
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(12.0, 10.0);
-    style.spacing.button_padding = egui::vec2(15.0, 10.0);
-    style.spacing.interact_size = egui::vec2(40.0, 40.0);
+    style.spacing.item_spacing = egui::vec2(14.0, 12.0);
+    style.spacing.button_padding = egui::vec2(16.0, 11.0);
+    style.spacing.interact_size = egui::vec2(42.0, 42.0);
+    style.spacing.indent = 22.0;
 
     let mut visuals = if dark {
         egui::Visuals::dark()
@@ -108,27 +143,27 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     };
 
     if dark {
-        visuals.panel_fill = egui::Color32::from_rgb(15, 19, 27);
-        visuals.window_fill = egui::Color32::from_rgb(22, 28, 38);
-        visuals.extreme_bg_color = egui::Color32::from_rgb(10, 13, 19);
-        visuals.faint_bg_color = egui::Color32::from_rgb(28, 35, 47);
-        visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(24, 31, 42);
-        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(37, 47, 62);
-        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(48, 65, 87);
-        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(36, 119, 205);
-        visuals.selection.bg_fill = egui::Color32::from_rgb(34, 111, 190);
-        visuals.hyperlink_color = egui::Color32::from_rgb(104, 183, 255);
+        visuals.panel_fill = egui::Color32::from_rgb(12, 17, 26);
+        visuals.window_fill = egui::Color32::from_rgb(20, 27, 39);
+        visuals.extreme_bg_color = egui::Color32::from_rgb(8, 12, 19);
+        visuals.faint_bg_color = egui::Color32::from_rgb(24, 33, 47);
+        visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(20, 29, 42);
+        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(31, 43, 60);
+        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(43, 61, 84);
+        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(34, 122, 214);
+        visuals.selection.bg_fill = egui::Color32::from_rgb(33, 112, 195);
+        visuals.hyperlink_color = egui::Color32::from_rgb(117, 190, 255);
     } else {
-        visuals.panel_fill = egui::Color32::from_rgb(242, 245, 249);
-        visuals.window_fill = egui::Color32::WHITE;
-        visuals.extreme_bg_color = egui::Color32::from_rgb(255, 255, 255);
-        visuals.faint_bg_color = egui::Color32::from_rgb(232, 237, 244);
-        visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(246, 248, 251);
-        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(225, 232, 241);
-        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(208, 222, 239);
-        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(44, 126, 211);
-        visuals.selection.bg_fill = egui::Color32::from_rgb(62, 142, 220);
-        visuals.hyperlink_color = egui::Color32::from_rgb(20, 98, 177);
+        visuals.panel_fill = egui::Color32::from_rgb(239, 244, 250);
+        visuals.window_fill = egui::Color32::from_rgb(250, 252, 255);
+        visuals.extreme_bg_color = egui::Color32::WHITE;
+        visuals.faint_bg_color = egui::Color32::from_rgb(230, 237, 247);
+        visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(247, 250, 254);
+        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(229, 237, 247);
+        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(214, 228, 245);
+        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(38, 119, 210);
+        visuals.selection.bg_fill = egui::Color32::from_rgb(60, 137, 218);
+        visuals.hyperlink_color = egui::Color32::from_rgb(18, 91, 174);
     }
 
     style.visuals = visuals;
@@ -153,6 +188,7 @@ pub struct App {
     size_label: String,
     language: Language,
     dark_theme: bool,
+    fonts_installed: bool,
 }
 
 impl App {
@@ -188,6 +224,7 @@ impl App {
             size_label: String::new(),
             language,
             dark_theme,
+            fonts_installed: false,
         };
         app.status = tr(language, "Готово к записи", "Ready to record").to_string();
         app.size_label = tr(language, "Источник не выбран", "No capture target selected").to_string();
@@ -352,6 +389,10 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll_recording(ctx);
+        if !self.fonts_installed {
+            install_system_font(ctx);
+            self.fonts_installed = true;
+        }
         apply_theme(ctx, self.dark_theme);
 
         let was_language = self.language;
@@ -377,9 +418,11 @@ impl eframe::App for App {
                     )).color(ui.visuals().weak_text_color()));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(if self.dark_theme { "☀" } else { "☾" }).on_hover_text(
-                        tr(self.language, "Переключить тему", "Toggle theme")
-                    ).clicked() {
+                    if ui.button(tr(
+                        self.language,
+                        if self.dark_theme { "Светлая тема" } else { "Тёмная тема" },
+                        if self.dark_theme { "Light theme" } else { "Dark theme" },
+                    )).on_hover_text(tr(self.language, "Переключить оформление", "Switch appearance")).clicked() {
                         self.dark_theme = !self.dark_theme;
                     }
                     egui::ComboBox::from_id_salt("language")
@@ -402,8 +445,7 @@ impl eframe::App for App {
                 } else {
                     egui::Color32::from_rgb(64, 174, 123)
                 };
-                let dot = if recording { "●" } else { "●" };
-                ui.colored_label(badge_color, dot);
+                draw_status_indicator(ui, badge_color);
                 ui.label(egui::RichText::new(&self.status).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.weak(format!(
@@ -597,8 +639,8 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 if ui.add_enabled(!recording, egui::Button::new(tr(
                     self.language,
-                    "↻  Обновить устройства",
-                    "↻  Refresh devices",
+                    "Обновить устройства",
+                    "Refresh devices",
                 ))).clicked() {
                     refresh_clicked = true;
                 }
@@ -607,12 +649,12 @@ impl eframe::App for App {
                     if recording {
                         stop_clicked = ui.add_enabled(
                             !self.stopping,
-                            egui::Button::new(egui::RichText::new(tr(self.language, "■  Остановить запись", "■  Stop recording")).strong()),
+                            egui::Button::new(egui::RichText::new(tr(self.language, "Остановить запись", "Stop recording")).strong()),
                         ).clicked();
                     } else {
                         start_clicked = ui.add_enabled(
                             !self.encoder.is_empty(),
-                            egui::Button::new(egui::RichText::new(tr(self.language, "●  Начать запись", "●  Start recording")).strong())
+                            egui::Button::new(egui::RichText::new(tr(self.language, "Начать запись", "Start recording")).strong())
                                 .min_size(egui::vec2(190.0, 46.0)),
                         ).clicked();
                     }

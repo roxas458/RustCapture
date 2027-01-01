@@ -263,6 +263,7 @@ fn run_wgc_native(
     stop_receiver: Receiver<()>,
     events: &Sender<CaptureEvent>,
 ) -> Result<(), String> {
+    let output_path = request.output.clone();
     let finish_error = Arc::new(Mutex::new(None));
     let settings = Settings::new(
         item,
@@ -322,6 +323,12 @@ fn run_wgc_native(
     if let Some(error) = finish_error.lock().map_err(|_| "Media Foundation error lock was poisoned".to_string())?.take() {
         return Err(error);
     }
+    crate::recording::finalize_mp4(&output_path).map_err(|error| {
+        format!(
+            "MP4 was recorded but failed its compatibility/decoding check. The original file was kept at '{}': {error}",
+            output_path.display()
+        )
+    })?;
     Ok(())
 }
 

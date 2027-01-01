@@ -2,6 +2,7 @@ use std::{
     collections::VecDeque,
     env,
     ffi::OsStr,
+    fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
@@ -313,6 +314,106 @@ fn resolve_ffmpeg_executable() -> PathBuf {
         PathBuf::from("ffmpeg")
     }
 }
+
+/// Repackages a Media Foundation MP4 without re-encoding, validates that at
+/// least one video frame decodes, and atomically replaces the original file.
+/// This normalizes the MP4 sample entry/index for broad player compatibility.
+pub fn finalize_mp4(path: &Path) -> io::Result<()> {
+    if !path.is_file() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "The MP4 recording file was not created"));
+    }
+    let metadata = fs::metadata(path)?;
+    if metadata.len() < 1024 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "The MP4 recording is unexpectedly small"));
+    }
+
+    let parent = path.parent().filter(|value| !value.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let token = format!("{}-{nonce}", std::process::id());
+    let temporary = parent.join(format!(".{file_name}.{token}.tmp.mp4"));
+    let backup = parent.join(format!(".{file_name}.{token}.backup"));
+
+    let mut remux = Command::new(resolve_ffmpeg_executable());
+    remux.args([
+        "-hide_banner", "-loglevel", "error", "-nostats", "-y",
+        "-i",
+    ]);
+    remux.arg(path).args([
+        "-map", "0:v:0",
+        "-an",
+        "-c:v", "copy",
+        "-tag:v", "avc1",
+        "-movflags", "+faststart",
+    ]);
+    remux.arg(&temporary);
+    hide_console(&mut remux);
+
+    let remux_output = remux.output().map_err(ffmpeg_spawn_error)?;
+    if !remux_output.status.success() {
+        let _ = fs::remove_file(&temporary);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "FFmpeg could not normalize the MP4 container: {}",
+                String::from_utf8_lossy(&remux_output.stderr).trim()
+            ),
+        ));
+    }
+
+    if !temporary.is_file() || fs::metadata(&temporary)?.len() < 1024 {
+        let _ = fs::remove_file(&temporary);
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "MP4 normalization produced an empty file"));
+    }
+
+    let mut verify = Command::new(resolve_ffmpeg_executable());
+    verify.args([
+        "-hide_banner", "-loglevel", "error", "-xerror",
+        "-i",
+    ]);
+    verify.arg(&temporary).args(["-map", "0:v:0", "-f", "framemd5", "-"]);
+    hide_console(&mut verify);
+
+    let verify_output = verify.output().map_err(ffmpeg_spawn_error)?;
+    if !verify_output.status.success() {
+        let _ = fs::remove_file(&temporary);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "The saved MP4 failed its video decode check: {}",
+                String::from_utf8_lossy(&verify_output.stderr).trim()
+            ),
+        ));
+    }
+    let has_decoded_frame = String::from_utf8_lossy(&verify_output.stdout)
+        .lines()
+        .any(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
+    if !has_decoded_frame {
+        let _ = fs::remove_file(&temporary);
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "The MP4 contains no decodable video frames"));
+    }
+
+    fs::rename(path, &backup)?;
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::rename(&backup, path);
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    let _ = fs::remove_file(&backup);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(0x08000000);
+}
+
+#[cfg(not(windows))]
+fn hide_console(_command: &mut Command) {}
 
 fn ffmpeg_spawn_error(error: io::Error) -> io::Error {
     if error.kind() == io::ErrorKind::NotFound {
