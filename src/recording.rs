@@ -445,6 +445,43 @@ mod tests {
     }
 
     #[test]
+    fn mp4_finalization_remuxes_and_validates_when_ffmpeg_is_available() {
+        let ffmpeg = resolve_ffmpeg_executable();
+        let available = Command::new(&ffmpeg).arg("-version").output();
+        let Ok(available) = available else {
+            return;
+        };
+        if !available.status.success() {
+            return;
+        }
+
+        let path = std::env::temp_dir().join(format!(
+            "rustcapture-finalize-{}.mp4",
+            std::process::id()
+        ));
+        let generated = Command::new(&ffmpeg)
+            .args([
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=15",
+                "-t", "1", "-c:v", "mpeg4", "-pix_fmt", "yuv420p",
+            ])
+            .arg(&path)
+            .output()
+            .expect("FFmpeg should generate a synthetic MP4");
+        assert!(
+            generated.status.success(),
+            "Synthetic MP4 generation failed: {}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+
+        finalize_mp4(&path).expect("The synthetic MP4 should be normalized and validated");
+        assert!(path.is_file());
+        assert!(std::fs::metadata(&path).unwrap().len() > 1024);
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn bundled_executable_is_resolved_relative_to_the_application() {
         let app_dir = Path::new("C:/Apps/RustCapture");
         assert_eq!(
