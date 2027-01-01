@@ -53,7 +53,7 @@ The native pipeline currently performs a CPU-readable BGRA staging/readback befo
 
 RustCapture was inspired by [Captura](https://github.com/MathewSachin/Captura), whose MIT notice is retained in `licenses/Captura.txt`.
 
-The portable Windows package includes the separately executed FFmpeg program. FFmpeg is licensed under LGPL 2.1 or later for this selected build. See `licenses/FFmpeg-LGPL-2.1.txt` and `licenses/FFmpeg-NOTICE.txt`. The precise build configuration and source reference are included in `FFmpeg-BUILD-INFO.txt`. RustCapture does not include OBS Studio GPL source code.
+The portable Windows package includes the separately executed FFmpeg program. FFmpeg is licensed under LGPL 3.0 or later for this selected build. See `licenses/FFmpeg-LGPL-3.0.txt` and `licenses/FFmpeg-NOTICE.txt`. The precise build configuration and source reference are included in `FFmpeg-BUILD-INFO.txt`. RustCapture does not include OBS Studio GPL source code.
 
 ## License
 
