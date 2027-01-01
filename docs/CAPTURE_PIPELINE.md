@@ -12,7 +12,7 @@ Windows Graphics Capture
 
 The native path passes each capture frame surface directly to the Windows Media Foundation encoder. It does not map every frame to a CPU-readable staging buffer. The encoder receives the capture frame's own timestamp rather than inventing a fixed schedule at the outer capture loop.
 
-When the encoder finishes, RustCapture invokes FFmpeg in stream-copy mode: the H.264 stream is not re-encoded. The remux sets the MP4 video sample entry to avc1, moves the moov index to the start with +faststart, and writes to a temporary file. The temporary MP4 is decoded to the framemd5 muxer; finalization requires at least one decoded video frame. Only after validation does RustCapture replace the original recording. On failure, the original is retained and the UI reports that finalization/verification did not succeed.
+When the encoder finishes, RustCapture invokes FFmpeg in stream-copy mode: the H.264 stream is not re-encoded. The remux lets FFmpeg select the codec-correct video sample entry and moves the moov index to the start with +faststart, and writes to a temporary file. The temporary MP4 is decoded to the framemd5 muxer; finalization requires at least one decoded video frame. Only after validation does RustCapture replace the original recording. On failure, the original is retained and the UI reports that finalization/verification did not succeed.
 
 Windows Graphics Capture only delivers frames according to compositor/capture updates. A minimum update interval is an OS-side throttle, not a promise of constant FPS. The recorded file therefore follows source timestamps instead of repeating the last CPU snapshot on every timer tick.
 

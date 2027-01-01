@@ -9,7 +9,7 @@ Free, open-source Windows screen and game recorder built with Rust.
 - Redesigned recording dashboard with dark/light themes.
 - Quality and FPS profiles with persistent preferences.
 - WGC + MP4 uses the native Media Foundation H.264 encoder and sends Direct3D frames directly, preserving capture timestamps.
-- Every native MP4 is losslessly remuxed by FFmpeg with the standard avc1 sample entry and fast-start metadata placement.
+- Every native MP4 is losslessly remuxed by FFmpeg with a codec-correct MP4 sample entry and fast-start metadata placement.
 - Finalized MP4 files are decoded and checked for at least one real video frame before the app reports success; the original is preserved if validation fails.
 - DXGI ignores metadata-only/empty frames (zero `LastPresentTime`) before mapping the texture.
 - FFmpeg raw-video fallback uses resolution/FPS-aware bitrate and encoder-specific quality options.
@@ -22,7 +22,7 @@ Free, open-source Windows screen and game recorder built with Rust.
 - The quality slider controls the encoder quality / estimated bitrate profile. Higher quality increases file size.
 - 30–144 FPS is available. If your display refresh rate is 60 Hz, select 60 FPS unless you have a clear reason to record faster.
 
-The WGC MP4 path uses the capture frame's own timestamp. It sends the Direct3D frame surface to Media Foundation rather than mapping every frame to CPU-readable BGRA memory before encoding. After encoding, FFmpeg remuxes the stream without re-encoding, moves MP4 metadata to the start of the file, applies the common avc1 video tag and performs a full decode check. The FFmpeg fallback remains a separate process and uses raw BGRA frames.
+The WGC MP4 path uses the capture frame's own timestamp. It sends the Direct3D frame surface to Media Foundation rather than mapping every frame to CPU-readable BGRA memory before encoding. After encoding, FFmpeg remuxes the stream without re-encoding, moves MP4 metadata to the start of the file, lets FFmpeg write the codec-correct MP4 sample entry and performs a full decode check. The FFmpeg fallback remains a separate process and uses raw BGRA frames.
 
 ## Portable build
 
