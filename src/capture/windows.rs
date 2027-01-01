@@ -1,7 +1,7 @@
 use super::{
     CaptureBackend, CaptureEvent, CaptureRequest, CaptureSession, CaptureTarget, MonitorInfo, WindowInfo,
 };
-use crate::recording::{available_video_encoders, Recorder};
+use crate::recording::{available_video_encoders, estimate_bitrate, Recorder, NATIVE_MEDIA_FOUNDATION};
 use std::{
     error::Error,
     io,
@@ -16,6 +16,7 @@ use std::{
 };
 use windows_capture::{
     capture::{Context, GraphicsCaptureApiHandler},
+    encoder::{AudioSettingsBuilder, ContainerSettingsBuilder, VideoEncoder, VideoSettingsBuilder, VideoSettingsSubType},
     dxgi_duplication_api::{DxgiDuplicationApi, DxgiDuplicationFormat, Error as DxgiError},
     frame::Frame,
     graphics_capture_api::InternalCaptureControl,
@@ -107,7 +108,13 @@ pub fn start_capture(request: CaptureRequest) -> Result<CaptureSession, String> 
         return Err("The selected output folder does not exist".into());
     }
     if !available_video_encoders().map_err(|error| error.to_string())?.contains(&request.encoder) {
-        return Err(format!("Encoder {} is not available in the installed FFmpeg build", request.encoder));
+        return Err(format!("Encoder {} is not available on this system", request.encoder));
+    }
+    let extension = request.output.extension().and_then(|value| value.to_str()).unwrap_or_default();
+    if request.encoder == NATIVE_MEDIA_FOUNDATION
+        && (request.backend != CaptureBackend::WindowsGraphicsCapture || !extension.eq_ignore_ascii_case("mp4"))
+    {
+        return Err("The native Direct3D / Media Foundation encoder is available for WGC recordings in MP4 format. Choose an FFmpeg encoder for MKV or DXGI/GDI.".into());
     }
 
     if request.backend == CaptureBackend::DxgiDesktopDuplication
@@ -144,6 +151,68 @@ struct WgcFlags {
     latest_frame: Arc<Mutex<Vec<u8>>>,
     frame_ready: Arc<AtomicBool>,
 }
+
+struct WgcNativeFlags {
+    output: std::path::PathBuf,
+    width: u32,
+    height: u32,
+    fps: u32,
+    quality: u8,
+    finish_error: Arc<Mutex<Option<String>>>,
+}
+
+struct WgcNativeHandler {
+    encoder: Option<VideoEncoder>,
+    finish_error: Arc<Mutex<Option<String>>>,
+}
+
+impl GraphicsCaptureApiHandler for WgcNativeHandler {
+    type Flags = WgcNativeFlags;
+    type Error = CaptureError;
+
+    fn new(context: Context<Self::Flags>) -> Result<Self, Self::Error> {
+        let flags = context.flags;
+        let video = VideoSettingsBuilder::new(flags.width, flags.height)
+            .sub_type(VideoSettingsSubType::H264)
+            .bitrate(estimate_bitrate(flags.width, flags.height, flags.fps, flags.quality))
+            .frame_rate(flags.fps);
+        let encoder = VideoEncoder::new(
+            video,
+            AudioSettingsBuilder::default().disabled(true),
+            ContainerSettingsBuilder::default(),
+            &flags.output,
+        )?;
+        Ok(Self {
+            encoder: Some(encoder),
+            finish_error: flags.finish_error,
+        })
+    }
+
+    fn on_frame_arrived(
+        &mut self,
+        frame: &mut Frame,
+        _capture_control: InternalCaptureControl,
+    ) -> Result<(), Self::Error> {
+        let encoder = self.encoder.as_mut().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::BrokenPipe, "Media Foundation encoder is already finalized")
+        })?;
+        encoder.send_frame(frame)?;
+        Ok(())
+    }
+}
+
+impl Drop for WgcNativeHandler {
+    fn drop(&mut self) {
+        if let Some(encoder) = self.encoder.take() {
+            if let Err(error) = encoder.finish() {
+                if let Ok(mut slot) = self.finish_error.lock() {
+                    *slot = Some(format!("Media Foundation finalization failed: {error}"));
+                }
+            }
+        }
+    }
+}
+
 
 struct WgcHandler {
     latest_frame: Arc<Mutex<Vec<u8>>>,
@@ -186,6 +255,76 @@ impl GraphicsCaptureApiHandler for WgcHandler {
     }
 }
 
+fn run_wgc_native(
+    request: CaptureRequest,
+    item: GraphicsCaptureItemType,
+    width: u32,
+    height: u32,
+    stop_receiver: Receiver<()>,
+    events: &Sender<CaptureEvent>,
+) -> Result<(), String> {
+    let finish_error = Arc::new(Mutex::new(None));
+    let settings = Settings::new(
+        item,
+        CursorCaptureSettings::Default,
+        DrawBorderSettings::Default,
+        SecondaryWindowSettings::Default,
+        MinimumUpdateIntervalSettings::Custom(Duration::from_secs_f64(1.0 / request.fps as f64)),
+        DirtyRegionSettings::Default,
+        ColorFormat::Bgra8,
+        WgcNativeFlags {
+            output: request.output,
+            width,
+            height,
+            fps: request.fps,
+            quality: request.quality,
+            finish_error: Arc::clone(&finish_error),
+        },
+    )
+    .unsupported_option_policy(UnsupportedOptionPolicy::Skip);
+
+    let mut control = Some(
+        WgcNativeHandler::start_free_threaded(settings).map_err(|error| error.to_string())?
+    );
+    let _ = events.send(CaptureEvent::Started {
+        width: Some(width),
+        height: Some(height),
+    });
+
+    let mut capture_error = None;
+    loop {
+        if control.as_ref().is_some_and(|capture| capture.is_finished()) {
+            if let Some(capture) = control.take() {
+                if let Err(error) = capture.wait() {
+                    capture_error = Some(format!("Windows Graphics Capture stopped: {error}"));
+                }
+            }
+            break;
+        }
+
+        match stop_receiver.recv_timeout(Duration::from_millis(10)) {
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                if let Some(capture) = control.take() {
+                    if let Err(error) = capture.stop() {
+                        capture_error = Some(format!("Could not stop WGC session: {error}"));
+                    }
+                }
+                break;
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+
+    drop(control);
+    if let Some(error) = capture_error {
+        return Err(error);
+    }
+    if let Some(error) = finish_error.lock().map_err(|_| "Media Foundation error lock was poisoned".to_string())?.take() {
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn run_wgc(
     request: CaptureRequest,
     stop_receiver: Receiver<()>,
@@ -211,9 +350,15 @@ fn run_wgc(
         }
     };
 
+    if request.encoder == NATIVE_MEDIA_FOUNDATION {
+        return run_wgc_native(request, item, width, height, stop_receiver, events);
+    }
+
     let mut recorder = Some(
-        Recorder::start_raw(&request.output, width, height, request.fps, &request.encoder)
-            .map_err(|error| error.to_string())?
+        Recorder::start_raw(
+            &request.output, width, height, request.fps, &request.encoder, request.quality,
+        )
+        .map_err(|error| error.to_string())?
     );
     let latest_frame = Arc::new(Mutex::new(vec![0_u8; width as usize * height as usize * 4]));
     let frame_ready = Arc::new(AtomicBool::new(false));
@@ -338,7 +483,7 @@ fn run_dxgi(
     let width = duplication.width();
     let height = duplication.height();
     let mut recorder = Recorder::start_raw(
-        &request.output, width, height, request.fps, &request.encoder,
+        &request.output, width, height, request.fps, &request.encoder, request.quality,
     ).map_err(|error| error.to_string())?;
     let _ = events.send(CaptureEvent::Started {
         width: Some(width),
@@ -366,13 +511,17 @@ fn run_dxgi(
                 if frame.width() != width || frame.height() != height {
                     return Err("Monitor resolution changed. Restart the recording to apply the new size".into());
                 }
-                let buffer = frame.buffer().map_err(|error| error.to_string())?;
-                let pixels = buffer.as_nopadding_buffer(&mut scratch);
-                if pixels.len() != latest.len() {
-                    return Err("DXGI returned a frame with an unexpected pixel buffer size".into());
+                // DXGI may initially return metadata-only frames whose texture contents
+                // are undefined. Never map or encode these empty presents.
+                if frame.frame_info().LastPresentTime != 0 {
+                    let buffer = frame.buffer().map_err(|error| error.to_string())?;
+                    let pixels = buffer.as_nopadding_buffer(&mut scratch);
+                    if pixels.len() != latest.len() {
+                        return Err("DXGI returned a frame with an unexpected pixel buffer size".into());
+                    }
+                    latest.copy_from_slice(pixels);
+                    frame_ready = true;
                 }
-                latest.copy_from_slice(pixels);
-                frame_ready = true;
             }
             Err(DxgiError::Timeout) => {}
             Err(DxgiError::AccessLost) => {
@@ -409,7 +558,7 @@ fn run_gdi(
     if !matches!(request.target, CaptureTarget::Monitor(_)) {
         return Err("GDI fallback records the full desktop; choose a monitor target".into());
     }
-    let mut recorder = Recorder::start_gdi(&request.output, request.fps, &request.encoder)
+    let mut recorder = Recorder::start_gdi(&request.output, request.fps, &request.encoder, request.quality)
         .map_err(|error| error.to_string())?;
     let _ = events.send(CaptureEvent::Started {
         width: None,
