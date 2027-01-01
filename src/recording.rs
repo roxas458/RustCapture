@@ -266,10 +266,10 @@ mod tests {
     #[test]
     fn detects_encoder_name_without_matching_description_text() {
         let listing = concat!(
-            " V..... libx264 H.264 / AVC encoder\\n",
-            " V..... h264_nvenc NVIDIA NVENC H.264 encoder\\n",
-            " V..... vendor_codec description mentions h264_amf but is not AMF\\n",
-            " V..... h264_qsv Intel Quick Sync Video\\n",
+            " V..... libx264 H.264 / AVC encoder\n",
+            " V..... h264_nvenc NVIDIA NVENC H.264 encoder\n",
+            " V..... vendor_codec description mentions h264_amf but is not AMF\n",
+            " V..... h264_qsv Intel Quick Sync Video\n",
         );
         assert_eq!(
             parse_supported_encoders(listing),
