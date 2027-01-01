@@ -346,7 +346,6 @@ pub fn finalize_mp4(path: &Path) -> io::Result<()> {
         "-map", "0:v:0",
         "-an",
         "-c:v", "copy",
-        "-tag:v", "avc1",
         "-movflags", "+faststart",
     ]);
     remux.arg(&temporary);
@@ -396,7 +395,10 @@ pub fn finalize_mp4(path: &Path) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "The MP4 contains no decodable video frames"));
     }
 
-    fs::rename(path, &backup)?;
+    if let Err(error) = fs::rename(path, &backup) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
     if let Err(error) = fs::rename(&temporary, path) {
         let _ = fs::rename(&backup, path);
         let _ = fs::remove_file(&temporary);
