@@ -9,7 +9,8 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-const SUPPORTED_ENCODERS: [&str; 5] = [
+pub const NATIVE_MEDIA_FOUNDATION: &str = "windows-mf";
+const SUPPORTED_FFMPEG_ENCODERS: [&str; 5] = [
     "h264_nvenc",
     "h264_amf",
     "h264_qsv",
@@ -25,8 +26,8 @@ enum InputMode {
     GdiDesktop,
 }
 
-/// FFmpeg runs as a separate process. Portable releases keep ffmpeg.exe in a sibling
-/// "ffmpeg" directory; PATH fallback is retained for developer builds.
+/// FFmpeg is the portable compatibility encoder for DXGI/GDI and MKV output.
+/// The recommended WGC + MP4 path uses Media Foundation with Direct3D surfaces.
 pub struct Recorder {
     child: Child,
     input: Option<ChildStdin>,
@@ -42,10 +43,17 @@ impl Recorder {
         height: u32,
         fps: u32,
         encoder: &str,
+        quality: u8,
     ) -> io::Result<Self> {
         validate_output(path, fps, encoder)?;
         if width == 0 || height == 0 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "Capture size cannot be zero"));
+        }
+        if encoder == NATIVE_MEDIA_FOUNDATION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The native Media Foundation encoder consumes WGC Direct3D surfaces and cannot be used with the FFmpeg raw-video pipe.",
+            ));
         }
 
         let mut command = ffmpeg_base();
@@ -57,16 +65,22 @@ impl Recorder {
             "-i", "pipe:0",
             "-an",
             "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-            "-c:v", encoder,
-            "-pix_fmt", "yuv420p",
         ]);
+        append_video_encoder_options(&mut command, encoder, width, height, fps, quality)?;
         add_container_options(&mut command, path);
         command.arg(path);
         Self::spawn(command, InputMode::RawBgra)
     }
 
-    pub fn start_gdi(path: &Path, fps: u32, encoder: &str) -> io::Result<Self> {
+    pub fn start_gdi(path: &Path, fps: u32, encoder: &str, quality: u8) -> io::Result<Self> {
         validate_output(path, fps, encoder)?;
+        if encoder == NATIVE_MEDIA_FOUNDATION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The native Media Foundation encoder is only available for Windows Graphics Capture.",
+            ));
+        }
+
         let mut command = ffmpeg_base();
         command.args([
             "-f", "gdigrab",
@@ -74,9 +88,8 @@ impl Recorder {
             "-i", "desktop",
             "-an",
             "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-            "-c:v", encoder,
-            "-pix_fmt", "yuv420p",
         ]);
+        append_video_encoder_options(&mut command, encoder, 1920, 1080, fps, quality)?;
         add_container_options(&mut command, path);
         command.arg(path);
         Self::spawn(command, InputMode::GdiDesktop)
@@ -196,6 +209,81 @@ impl Drop for Recorder {
     }
 }
 
+pub fn estimate_bitrate(width: u32, height: u32, fps: u32, quality: u8) -> u32 {
+    let quality = quality.clamp(14, 28) as u64;
+    let pixels_per_second = width as u64 * height as u64 * fps as u64;
+    (pixels_per_second.saturating_mul(22) / (10 * quality)).clamp(6_000_000, 80_000_000) as u32
+}
+
+fn append_video_encoder_options(
+    command: &mut Command,
+    encoder: &str,
+    width: u32,
+    height: u32,
+    fps: u32,
+    quality: u8,
+) -> io::Result<()> {
+    let quality = quality.clamp(14, 28);
+    let bitrate = estimate_bitrate(width, height, fps, quality);
+    let bitrate_text = bitrate.to_string();
+    let maxrate_text = bitrate.saturating_mul(3).checked_div(2).unwrap_or(bitrate).to_string();
+    let bufsize_text = bitrate.saturating_mul(3).to_string();
+    let quality_text = quality.to_string();
+    let gop_text = fps.saturating_mul(2).to_string();
+
+    command.args(["-c:v", encoder, "-g", &gop_text, "-pix_fmt", "yuv420p"]);
+    match encoder {
+        "libx264" => {
+            command.args([
+                "-preset", "veryfast",
+                "-tune", "zerolatency",
+                "-crf", &quality_text,
+                "-threads", "0",
+            ]);
+        }
+        "h264_nvenc" => {
+            command.args([
+                "-preset", "p5",
+                "-tune", "hq",
+                "-rc", "vbr",
+                "-cq", &quality_text,
+                "-b:v", "0",
+                "-spatial_aq", "1",
+                "-temporal_aq", "1",
+            ]);
+        }
+        "h264_amf" => {
+            command.args([
+                "-quality", "quality",
+                "-rc", "cqp",
+                "-qp_i", &quality_text,
+                "-qp_p", &quality_text,
+            ]);
+        }
+        "h264_qsv" => {
+            command.args([
+                "-preset", "medium",
+                "-global_quality", &quality_text,
+                "-look_ahead", "0",
+            ]);
+        }
+        "h264_mf" => {
+            command.args([
+                "-b:v", &bitrate_text,
+                "-maxrate", &maxrate_text,
+                "-bufsize", &bufsize_text,
+            ]);
+        }
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("Unsupported FFmpeg H.264 encoder: {encoder}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn bundled_ffmpeg_path(executable_directory: &Path) -> PathBuf {
     executable_directory.join("ffmpeg").join("ffmpeg.exe")
 }
@@ -219,7 +307,6 @@ fn resolve_ffmpeg_executable() -> PathBuf {
         }
     }
 
-    // Developer fallback. Portable releases resolve to their private FFmpeg first.
     if cfg!(windows) {
         PathBuf::from("ffmpeg.exe")
     } else {
@@ -250,11 +337,11 @@ fn add_container_options(command: &mut Command, path: &Path) {
     }
 }
 
-fn validate_output(path: &Path, fps: u32, encoder: &str) -> io::Result<()> {
+pub fn validate_output(path: &Path, fps: u32, encoder: &str) -> io::Result<()> {
     if !(1..=144).contains(&fps) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "FPS must be between 1 and 144"));
     }
-    if !SUPPORTED_ENCODERS.contains(&encoder) {
+    if !SUPPORTED_FFMPEG_ENCODERS.contains(&encoder) && encoder != NATIVE_MEDIA_FOUNDATION {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Unsupported video encoder"));
     }
     let extension = path.extension().and_then(OsStr::to_str).unwrap_or_default().to_ascii_lowercase();
@@ -271,38 +358,52 @@ fn validate_output(path: &Path, fps: u32, encoder: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Lists supported encoders reported by the FFmpeg executable selected for this app.
-/// Presence does not guarantee that the current GPU driver can initialize a hardware encoder.
+/// Media Foundation runs independently of FFmpeg on Windows. The remaining choices
+/// are encoder names discovered in the app's selected FFmpeg executable.
 pub fn available_video_encoders() -> io::Result<Vec<String>> {
-    let output = Command::new(resolve_ffmpeg_executable())
+    let mut available = Vec::new();
+    #[cfg(windows)]
+    available.push(NATIVE_MEDIA_FOUNDATION.to_string());
+
+    match Command::new(resolve_ffmpeg_executable())
         .args(["-hide_banner", "-encoders"])
         .output()
-        .map_err(ffmpeg_spawn_error)?;
-    if !output.status.success() {
-        return Err(io::Error::new(
-            io::ErrorKind::Other,
-            format!("FFmpeg encoder query failed: {}", String::from_utf8_lossy(&output.stderr)),
-        ));
+    {
+        Ok(output) if output.status.success() => {
+            let listing = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            available.extend(parse_supported_encoders(&listing));
+        }
+        Ok(output) => {
+            if available.is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Other,
+                    format!("FFmpeg encoder query failed: {}", String::from_utf8_lossy(&output.stderr)),
+                ));
+            }
+        }
+        Err(error) => {
+            if available.is_empty() {
+                return Err(ffmpeg_spawn_error(error));
+            }
+        }
     }
 
-    let listing = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let available = parse_supported_encoders(&listing);
-
+    available.dedup();
     if available.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "The bundled FFmpeg build does not expose a supported H.264 encoder",
+            "No supported Windows Media Foundation or FFmpeg H.264 encoder was found",
         ));
     }
     Ok(available)
 }
 
 fn parse_supported_encoders(listing: &str) -> Vec<String> {
-    SUPPORTED_ENCODERS
+    SUPPORTED_FFMPEG_ENCODERS
         .iter()
         .filter(|encoder| {
             listing.lines().any(|line| line.split_whitespace().nth(1) == Some(**encoder))
@@ -333,6 +434,14 @@ mod tests {
                 "libx264".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn bitrate_scales_with_capture_size_and_frame_rate() {
+        let full_hd = estimate_bitrate(1920, 1080, 60, 18);
+        let four_k = estimate_bitrate(3840, 2160, 60, 18);
+        assert!(four_k > full_hd);
+        assert!((8_000_000..=24_000_000).contains(&full_hd));
     }
 
     #[test]

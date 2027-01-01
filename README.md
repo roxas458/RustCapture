@@ -1,60 +1,72 @@
 # RustCapture
 
-RustCapture is a free, open-source Windows screen and game recorder written in Rust. The project is in active **0.1.0** development.
+Free, open-source Windows screen and game recorder built with Rust.
 
-## 0.1.0 capabilities
+## 0.1.1 — smoother capture and redesigned interface
 
-- Native Windows Graphics Capture (WGC) for monitor and window targets.
-- DXGI Desktop Duplication for monitor capture.
-- GDI desktop capture as a compatibility fallback.
-- Direct3D 11-backed capture through the Windows capture backend.
-- BGRA frame pipeline with latest-frame buffering.
-- MP4 and MKV output.
-- H.264 encoder discovery: Media Foundation, NVIDIA NVENC, AMD AMF, Intel Quick Sync and libx264 when the selected FFmpeg build provides it.
-- Configurable capture rate from 1 to 144 FPS.
-- Portable Windows x64 distribution with FFmpeg included.
+- Russian and English UI with language preference saved between launches.
+- Redesigned recording dashboard with dark/light themes.
+- Quality and FPS profiles with persistent preferences.
+- WGC + MP4 uses the native Media Foundation H.264 encoder and sends Direct3D frames directly, preserving capture timestamps.
+- DXGI ignores metadata-only/empty frames (zero `LastPresentTime`) before mapping the texture.
+- FFmpeg raw-video fallback uses resolution/FPS-aware bitrate and encoder-specific quality options.
+- Portable Windows x64 distribution still includes the separate FFmpeg LGPL executable.
 
-## Portable Windows build
+## Recording recommendations
 
-The portable ZIP contains:
-- rustcapture.exe
-- ffmpeg/ffmpeg.exe
-- FFmpeg LGPL license and build information
-- Captura MIT attribution notice
+- Use **Windows Graphics Capture + MP4 + Windows Media Foundation** for the direct GPU surface path.
+- Choose NVENC, AMF or Quick Sync when you want to use an FFmpeg hardware encoder for MKV or DXGI/GDI.
+- The quality slider controls the encoder quality / estimated bitrate profile. Higher quality increases file size.
+- 30–144 FPS is available. If your display refresh rate is 60 Hz, select 60 FPS unless you have a clear reason to record faster.
 
-Extract the ZIP and run rustcapture.exe. FFmpeg is discovered automatically from the adjacent `ffmpeg` folder. No separate FFmpeg installation or PATH configuration is required.
+The WGC MP4 path uses the capture frame's own timestamp. It sends the Direct3D frame surface to Media Foundation rather than mapping every frame to CPU-readable BGRA memory before encoding. The FFmpeg fallback remains a separate process and uses raw BGRA frames.
 
-The bundled FFmpeg is a separate executable process, not statically linked into RustCapture. The portable package uses the FFmpeg 9.1 Windows x64 LGPL static build. Build version, archive SHA-256, FFmpeg source reference and configure flags are recorded in `FFmpeg-BUILD-INFO.txt`.
+## Portable build
+
+Extract the ZIP and run `rustcapture.exe`. The archive contains:
+- `rustcapture.exe`
+- `ffmpeg/ffmpeg.exe`
+- FFmpeg LGPLv3 and upstream build license notices
+- Captura MIT attribution
+- FFmpeg version/build/checksum information
+
+No separate FFmpeg installation or PATH configuration is required for portable use.
+
+## Requirements
+
+- Windows 10 version 1809 or later; Windows 11 recommended.
+- Compatible Direct3D 11 graphics device and current display driver.
+- Hardware encoders appear only when present in the selected FFmpeg build and supported by the installed GPU driver.
 
 ## Development
 
-For `cargo run` development builds, the application searches for:
-1. `ffmpeg/ffmpeg.exe` beside the running executable.
-2. `ffmpeg.exe` beside the running executable.
-3. FFmpeg on PATH.
-
-You can override the executable with the `RUSTCAPTURE_FFMPEG` environment variable.
-
 ~~~powershell
 cargo run --release
+cargo fmt --all
+cargo test --all-targets
+cargo build --release
 ~~~
 
-## Capture backend notes
+For developer builds, FFmpeg is discovered beside the executable or via PATH. Override with `RUSTCAPTURE_FFMPEG`.
 
-| Backend | Targets | Notes |
+## Capture architecture
+
+| Backend | Targets | Encoding path |
 | --- | --- | --- |
-| Windows Graphics Capture | Monitors and windows | Preferred native capture API on supported Windows versions. |
-| DXGI Desktop Duplication | Monitors | Direct monitor duplication; access-loss events are recreated. |
-| GDI fallback | Full desktop | Compatibility path, not the preferred high-performance backend. |
+| Windows Graphics Capture | Monitors and windows | Direct3D surface → Media Foundation H.264 for MP4; FFmpeg raw BGRA fallback |
+| DXGI Desktop Duplication | Monitors | BGRA readback → FFmpeg |
+| GDI fallback | Full desktop | FFmpeg gdigrab |
 
-The native pipeline currently performs a CPU-readable BGRA staging/readback before passing frames to FFmpeg. It is not yet a zero-copy GPU encoder pipeline. Audio capture, microphone mixing, replay buffer, screenshots, region selection, hotkeys and installer packaging remain planned work.
+The native Media Foundation path is currently MP4-only. MKV, DXGI and GDI remain on FFmpeg. DXGI access loss is recovered; empty metadata-only frames are skipped.
 
-## Third-party software
+## Third-party software and licenses
 
 RustCapture was inspired by [Captura](https://github.com/MathewSachin/Captura), whose MIT notice is retained in `licenses/Captura.txt`.
 
-The portable Windows package includes the separately executed FFmpeg program. FFmpeg is licensed under LGPL 3.0 or later for this selected build. See `licenses/FFmpeg-LGPL-3.0.txt` and `licenses/FFmpeg-NOTICE.txt`. The precise build configuration and source reference are included in `FFmpeg-BUILD-INFO.txt`. RustCapture does not include OBS Studio GPL source code.
+The portable build includes FFmpeg as a separate executable process under the selected LGPLv3 build. See `licenses/FFmpeg-LGPL-3.0.txt`, `licenses/FFmpeg-BUILD-LICENSE.txt` and `licenses/FFmpeg-NOTICE.txt`. Build metadata includes the selected source reference and archive checksum.
+
+RustCapture does not include OBS Studio GPL source code.
 
 ## License
 
-RustCapture is distributed under the MIT License. See `LICENSE`.
+RustCapture is distributed under the MIT License. See [LICENSE](LICENSE).

@@ -56,6 +56,7 @@ pub struct CaptureRequest {
     pub target: CaptureTarget,
     pub output: PathBuf,
     pub fps: u32,
+    pub quality: u8,
     pub encoder: String,
 }
 
